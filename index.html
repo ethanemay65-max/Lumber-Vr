@@ -141,22 +141,61 @@ function mesh(geo,color,x,y,z,parent=scene){
 const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d);
 const cyl=(r,h)=>new THREE.CylinderGeometry(r,r,h,8);
 // hills as [x, z, radius, height]
-// x, z, radius, height, shape (under 1 is flat topped, over 1 is pointed)
-const HILLS=[[0,-115,55,30,1],[-105,-15,40,13,.55],[100,45,60,38,1.5],[-20,145,50,34,1.1],[-120,-118,48,32,.85]];
-const TRAILS=[[[0,12],[2,-30],[-12,-55],[-4,-80],[0,-100]],[[-14,10],[-40,14],[-62,-8],[-90,-15]],[[28,4],[45,25],[70,30],[88,45]],[[0,18],[8,55],[-25,85],[-70,70],[-62,-8]],[[8,55],[55,90],[110,100]]];
-TRAILS.push([[8,55],[-2,80],[-20,98]],[[-62,-8],[-72,-55],[-88,-88]]);
-for(const[hx,hz,r]of HILLS){
-  const l=Math.hypot(hx,hz),ux=-hx/l,uz=-hz/l;
-  TRAILS.push([1.05,.8,.58,.38,.15].map((f,i)=>{const side=i%2?.24*r:-.24*r*(i>0&&i<4);return[hx+ux*f*r-uz*side,hz+uz*f*r+ux*side];}));
-}
+// x, z, radius, height, and the obstacle crossing each ravine from the bottom up
+const HILLS=[[0,-115,60,30,['bridge','logs']],[-105,-15,45,15,['bridge']],[100,45,68,34,['logs','stones','bridge']],[-20,145,55,28,['stones','beams']],[-125,-122,61,29,['beams','bridge','stones']]];
+const GAP=10,LIP=1.5,PEAK=7.5,DEEP=7;
+const TRAILS=[[[0,12],[2,-30]],[[-14,10],[-40,14]],[[28,4]],[[0,18],[8,55],[-25,85],[-70,70],[-62,20],[-40,14]],[[8,55]],[[-40,14],[-56,-40]]];
+const TRAIL_END=[0,1,2,4,5];
+// each mountain is a list of slopes and ravines from its foot (h=0) to its peak
+const RAVINES=[];
+const SLICES=HILLS.map(([hx,hz,r,h,kinds],m)=>{
+  const n=kinds.length,climb=GAP*.3,town=Math.atan2(-hz,-hx),out=[];
+  const run=(r-PEAK-n*(GAP+2*LIP))/(n+1.7),up=(h-n*climb)/(n+1.7);
+  let d=r,y=0;
+  const path=[[r*1.05,town]];
+  for(let i=0;i<=n;i++){
+    const k=i?1:1.7;
+    out.push({a:d,b:d-run*k,ya:y,yb:y+up*k});d-=run*k;y+=up*k;
+    if(i===n)break;
+    const q={m,hx,hz,kind:kinds[i],a:d,b:d-GAP-2*LIP,ya:y,yb:y+climb,ang:town+(i%2?-.5:.5),ravine:true};
+    out.push(q);RAVINES.push(q);d=q.b;y=q.yb;
+    // the trail curls round the slope to each crossing
+    const[r0,a0]=path.at(-1);
+    for(let j=1;j<=6;j++)path.push([r0+(q.a+.5-r0)*j/6,a0+(q.ang-a0)*j/6]);
+    path.push([q.b-.5,q.ang]);
+  }
+  path.push([PEAK,path.at(-1)[1]-.3],[5,path.at(-1)[1]-.3]);
+  TRAILS.push(path.map(([d,a])=>[hx+Math.cos(a)*d,hz+Math.sin(a)*d]));
+  TRAILS[TRAIL_END[m]].push(TRAILS.at(-1)[0]);
+  return out;
+});
 const trailDist=(x,z)=>{let best=1e9;for(const t of TRAILS)for(let i=1;i<t.length;i++){
   const[ax,az]=t[i-1],dx=t[i][0]-ax,dz=t[i][1]-az,u=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)));
   best=Math.min(best,Math.hypot(x-ax-dx*u,z-az-dz*u));}return best;};
-const ground=(x,z)=>HILLS.reduce((y,[hx,hz,r,h,e])=>{
-  const d=Math.hypot(x-hx,z-hz),R=r*(1+.16*Math.sin(3*Math.atan2(z-hz,x-hx)));
-  if(d>=R)return y;
-  const raw=h*((Math.cos(Math.PI*d/R)+1)/2)**e,t=raw/4.5,f=t-Math.floor(t),u=Math.max(0,Math.min(1,(f-.45)/.55));
-  return y+(Math.floor(t)+u*u*(3-2*u))*4.5*.75+raw*.25+Math.sin(x*.33)*Math.sin(z*.29)*Math.min(1.4,raw*.12);},0);
+const ravineAt=(x,z,pad=0)=>RAVINES.find(q=>{const d=Math.hypot(x-q.hx,z-q.hz);return d<q.a+pad&&d>q.b-pad;});
+function shapeAt(x,z){
+  let total=0;
+  HILLS.forEach(([hx,hz,r,h],m)=>{
+    const d=Math.hypot(x-hx,z-hz);
+    if(d<PEAK){total+=h;return;}
+    const foot=r*(1.07+.07*Math.sin(3*Math.atan2(z-hz,x-hx)));
+    if(d>=foot&&d>=SLICES[m][0].b)return;
+    const q=SLICES[m].find(q=>d>=q.b)||SLICES[m].at(-1),a=q===SLICES[m][0]?foot:q.a;
+    if(q.ravine){total+=d>q.a-LIP?q.ya:d<q.b+LIP?q.yb:q.ya-DEEP;return;}
+    const u=Math.max(0,Math.min(1,(a-d)/(a-q.b))),n=Math.max(1,Math.round((q.yb-q.ya)/4)),t=u*n,f=Math.max(0,(t%1-.45)/.55);
+    const ledge=u>=1?1:(Math.floor(t)+f*f*(3-2*f))/n,rough=Math.max(0,Math.min(1,(trailDist(x,z)-1.8)/3));
+    total+=q.ya+(q.yb-q.ya)*(u+(ledge-u)*.75*rough)+Math.sin(x*.33)*Math.sin(z*.29)*1.3*rough*Math.sin(Math.PI*u);
+  });
+  return total;
+}
+// heights are stored on the same grid the ground is drawn with, so feet match what you see
+const CELLS=280,SIZE=420,heights=new Float32Array((CELLS+1)**2);
+for(let j=0;j<=CELLS;j++)for(let i=0;i<=CELLS;i++)heights[j*(CELLS+1)+i]=shapeAt(i*SIZE/CELLS-SIZE/2,j*SIZE/CELLS-SIZE/2);
+function ground(x,z){
+  const gx=Math.max(0,Math.min(CELLS-.001,(x+SIZE/2)*CELLS/SIZE)),gz=Math.max(0,Math.min(CELLS-.001,(z+SIZE/2)*CELLS/SIZE));
+  const i=Math.floor(gx),j=Math.floor(gz),u=gx-i,v=gz-j,k=j*(CELLS+1)+i,a=heights[k],d=heights[k+1],b=heights[k+CELLS+1],c=heights[k+CELLS+2];
+  return u+v<=1?a+(d-a)*u+(b-a)*v:c+(b-c)*(1-u)+(d-c)*(1-v);
+}
 {
   const geo=new THREE.PlaneGeometry(420,420,280,280);geo.rotateX(-Math.PI/2);
   const a=geo.attributes.position,cols=[],c=new THREE.Color();
@@ -165,7 +204,8 @@ const ground=(x,z)=>HILLS.reduce((y,[hx,hz,r,h,e])=>{
     const x=a.getX(i),z=a.getZ(i),steep=Math.hypot(ground(x+1,z)-y,ground(x,z+1)-y);
     const which=HILLS.findIndex(([hx,hz,r])=>Math.hypot(x-hx,z-hz)<r*1.15),band=Math.floor(y/1.5)%2;
     const rock=which===4?['#4a3b3b','#5b4542']:which===3?['#8fa3b5','#a7bac9']:which===2?['#9c7658','#b28a66']:['#77797a','#8c8d88'];
-    c.set(trailDist(x,z)<2.2?'#b08a58':steep>.75?rock[band]:which===3&&y>5?'#eef5fa':which===4&&y>3?'#544646':y>24?'#eef3f5':y>15?rock[1]:'#76a84e');cols.push(c.r,c.g,c.b);
+    const q=ravineAt(x,z),pit=q&&y<q.ya-.5,snow=which>=0&&which!==1&&which!==4&&y>HILLS[which][3]*.8;
+    c.set(pit?rock[0]:trailDist(x,z)<1.9?'#b08a58':snow?'#eef3f5':steep>.75?rock[band&1]:which===3&&y>5?'#eef5fa':which===4&&y>3?'#544646':y>15?rock[1]:'#76a84e');cols.push(c.r,c.g,c.b);
   }
   geo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));geo.computeVertexNormals();
   const m=mesh(geo,'#ffffff',0,0,0);m.material.vertexColors=true;m.material.map=texture('grass',150,150);m.material.flatShading=false;m.castShadow=false;
@@ -185,19 +225,19 @@ const bag=[],planks=[];
 const trees=[],logs=[];
 
 const MESAS=[],plats=[];
-HILLS.forEach(([hx,hz],m)=>{
-  // extra height, step rise, angle between stones, stone size
-  const[extra,rise,turn,size]=[[8,.62,.25,.55],[3.5,.5,.23,.7],[11,.7,.26,.48],[9,.66,.25,.5],[10,.68,.27,.5]][m];
-  const top=ground(hx,hz)+extra;
-  const column=(x,z,r,y,color)=>{const base=ground(x,z)-3;mesh(new THREE.CylinderGeometry(r,r*1.08,y-base,12),color,x,(y+base)/2,z);plats.push({x,z,r,top:y});};
-  MESAS.push({x:hx,z:hz,top});column(hx,hz,6,top,['#9aa09a','#8c8d88','#b28a66','#dcebf5','#4a3b3b'][m]);
-  for(let i=0;i<60;i++){
-    const ring=7.2+(m?0:(i%2)*.35),x=hx+Math.sin(Math.atan2(-hx,-hz)-i*turn)*ring,z=hz+Math.cos(Math.atan2(-hx,-hz)-i*turn)*ring,y=top-i*rise;
-    column(x,z,i%7===6?1:size,y,i%7===6?'#c99a5b':m===2?'#a9adb0':'#8a6238');
-    if(y<=ground(x,z)+rise)break;
-  }
-});
-const floorAt=(x,z,feet)=>plats.reduce((y,p)=>p.top<=feet+.35&&Math.hypot(x-p.x,z-p.z)<p.r?Math.max(y,p.top):y,ground(x,z));
+HILLS.forEach(([hx,hz])=>MESAS.push({x:hx,z:hz,top:ground(hx,hz)}));
+// height of a platform under a point, or null when the point is off it
+function deckTop(p,x,z){
+  const dx=x-p.x,dz=z-p.z;
+  if(p.r)return dx*dx+dz*dz<p.r*p.r?p.top:null;
+  const side=dx*p.cos-dz*p.sin,along=-(dx*p.sin+dz*p.cos);
+  return Math.abs(side)<p.half&&Math.abs(along)<p.len/2?p.top+p.slope*along:null;
+}
+function floorAt(x,z,feet){
+  let y=ground(x,z);
+  for(const p of plats){const t=deckTop(p,x,z);if(t!==null&&t<=feet+.35&&t>y)y=t;}
+  return y;
+}
 function plant(k){
   let x,z;
   do{
@@ -205,7 +245,7 @@ function plant(k){
     const m=k===3?MESAS[[1,2,3][Math.random()*3|0]]:k===4?MESAS[Math.random()<.5?0:4]:null;
     const a=Math.random()*Math.PI*2,r=m?Math.random()*4.5:k===2?60+Math.random()*95:33+Math.random()*100;
     x=(m?m.x:0)+Math.cos(a)*r;z=(m?m.z:0)+Math.sin(a)*r;
-  }while(trees.some(t=>Math.hypot(x-t.g.position.x,z-t.g.position.z)<2)||(k<3&&(Math.hypot(x,z+6)<33||trailDist(x,z)<3.5||MESAS.some(o=>Math.hypot(x-o.x,z-o.z)<12))));
+  }while(trees.some(t=>Math.hypot(x-t.g.position.x,z-t.g.position.z)<2)||(k<3&&(Math.hypot(x,z+6)<33||trailDist(x,z)<3.5||ravineAt(x,z,2)||MESAS.some(o=>Math.hypot(x-o.x,z-o.z)<12))));
   const g=new THREE.Group();g.position.set(x,floorAt(x,z,999),z);scene.add(g);
   mesh(cyl(.2,2.4),KINDS[k][0],0,1.2,0,g);
   [[1.2,1.3,2.5],[.95,1.2,3.2],[.65,1.1,3.9]].forEach(([r,h,y])=>mesh(foliage(k,r,h),KINDS[k][1],0,y,0,g));
@@ -264,7 +304,7 @@ const rocks=[];
 const tuft=new THREE.InstancedMesh(new THREE.ConeGeometry(.08,.25,4),new THREE.MeshLambertMaterial({color:'#5c8a45'}),7000);
 const d=new THREE.Object3D();
 for(let i=0;i<7000;i++){
-  let x,z;do{x=Math.random()*240-120;z=Math.random()*240-120;}while(Math.hypot(x,z+6)<30||trailDist(x,z)<2.4);
+  let x,z;do{x=Math.random()*240-120;z=Math.random()*240-120;}while(Math.hypot(x,z+6)<30||trailDist(x,z)<2.4||ravineAt(x,z,.5));
   d.position.set(x,ground(x,z)+.12,z);d.updateMatrix();tuft.setMatrixAt(i,d.matrix);
 }
 scene.add(tuft);
@@ -274,7 +314,7 @@ for(let i=0;i<48;i++){
 }
 for(let i=0;i<260;i++){
   const r=.2+Math.random()*.6,x=Math.random()*300-150,z=Math.random()*300-150;
-  if(Math.hypot(x,z+6)<33||trailDist(x,z)<3||HILLS.some(([hx,hz])=>Math.hypot(x-hx,z-hz)<12))continue;
+  if(Math.hypot(x,z+6)<33||trailDist(x,z)<3||ravineAt(x,z,1)||HILLS.some(([hx,hz])=>Math.hypot(x-hx,z-hz)<12))continue;
   mesh(new THREE.DodecahedronGeometry(r),'#9aa09a',x,ground(x,z)+.15,z);rocks.push({x,z,r});
 }
 
@@ -657,7 +697,7 @@ const BODY=.3,pos=new THREE.Vector3();
 function collide(){
   cam.getWorldPosition(pos);let x=pos.x,z=pos.z;
   const feet=rig.position.y;
-  const circles=[...plats.filter(p=>p.top>feet+.35),...(feet<3?town:[]),...rocks,...trees.filter(t=>Math.abs(t.g.position.y-feet)<3).map(t=>({x:t.g.position.x,z:t.g.position.z,r:.3}))];
+  const circles=[...plats.filter(p=>p.r&&p.top>feet+.35),...(feet<3?town:[]),...rocks,...trees.filter(t=>Math.abs(t.g.position.y-feet)<3).map(t=>({x:t.g.position.x,z:t.g.position.z,r:.3}))];
   for(const c of circles){
     const dx=x-c.x,dz=z-c.z,d=Math.hypot(dx,dz)||.001,min=c.r+BODY;
     if(d<min){x=c.x+dx/d*min;z=c.z+dz/d*min;}
@@ -667,7 +707,7 @@ function collide(){
     if(m<=0)continue;
     if(m===a)x-=a;else if(m===b)x+=b;else if(m===c)z-=c;else z+=d;
   }
-  const out=Math.hypot(x,z);if(out>185){x*=185/out;z*=185/out;}
+  const out=Math.hypot(x,z);if(out>192){x*=192/out;z*=192/out;}
   rig.position.x+=x-pos.x;rig.position.z+=z-pos.z;rig.updateMatrixWorld(true);
 }
 
@@ -792,6 +832,89 @@ const scroll=new THREE.Group();monkey.add(scroll);scroll.position.set(0,-.42,-.1
 mesh(cyl(.045,.22),'#efe2c4',0,0,0,scroll).rotation.z=Math.PI/2;
 for(const x of[-.125,.125])mesh(cyl(.055,.035),'#6b4428',x,0,0,scroll).rotation.z=Math.PI/2;
 
+// ravine crossings: s runs from the near edge (0) to the far edge (GAP), side is left or right
+const crossings=[];
+RAVINES.forEach(q=>{
+  const nx=Math.cos(q.ang),nz=Math.sin(q.ang),turn=Math.atan2(nx,nz),cos=Math.cos(turn),sin=Math.sin(turn);
+  const edge=q.a-LIP,g=new THREE.Group();
+  g.position.set(q.hx+nx*edge,0,q.hz+nz*edge);g.rotation.y=turn;scene.add(g);
+  const rise=(q.yb-q.ya)/GAP,at=s=>q.ya+rise*Math.max(0,Math.min(GAP,s))+.1;
+  const add=o=>plats.push({...o,cross:q});
+  const spot=(s,side)=>({x:g.position.x+cos*side-sin*s,z:g.position.z-sin*side-cos*s});
+  // solid to stand on: a flat or sloping deck
+  const deck=(s,side,len,half,top,slope=0)=>add({...spot(s,side),cos,sin,len,half,top,slope});
+  const beam=(w,h,l,color,side,y,s,slope=0)=>{const m=mesh(box(w,h,l),color,side,y,-s,g);m.rotation.x=Math.atan(slope);return m;};
+  const WOOD=['#8a5a34','#9b673c','#7a4f2d'];
+  const post=(side,s)=>{beam(.22,1.5,.22,'#5a3a22',side,at(s)+.6,s);};
+  const rope=(side,s0,y0,s1,y1)=>{
+    const c=new THREE.QuadraticBezierCurve3(new THREE.Vector3(side,y0,-s0),new THREE.Vector3(side,(y0+y1)/2-.6,-(s0+s1)/2),new THREE.Vector3(side,y1,-s1));
+    mesh(new THREE.TubeGeometry(c,10,.03,5),'#c9a86a',0,0,0,g);
+  };
+  const log=(s,side,len,r,slope)=>{
+    // the walkable strip is a little wider than the log looks, so balancing is fair
+    deck(s,side,len,Math.max(.36,r+.08),at(s),slope);
+    const m=mesh(cyl(r,len),'#7a5233',side,at(s)-r,-s,g);m.rotation.x=Math.PI/2+Math.atan(slope);
+    for(const e of[-1,1]){const cap=mesh(cyl(r*.86,.02),'#d9ad6c',side,at(s)-r+e*slope*(len/2+.01),-s-e*(len/2+.01),g);cap.rotation.x=m.rotation.x;}
+  };
+  // firm stone ledge at each end to take off from and land on
+  for(const s of[-1,GAP+1]){deck(s,0,2.2,1.4,at(s));beam(2.8,1.6,2.2,['#85878a','#8c8d88','#a67c5b','#b9cddd','#5b4a48'][q.m],0,at(s)-.8,s);}
+  if(q.kind==='bridge'){
+    // three pieces left standing, with two holes to jump
+    for(const[from,to]of[[-1.2,2.6],[4.3,6],[7.7,GAP+1.2]]){
+      const mid=(from+to)/2,k=from<0||to>GAP?rise*.9:rise;
+      deck(mid,0,to-from,1,at(mid),k);
+      for(let s=from+.17,i=0;s<to;s+=.36,i++)beam(2+(i%3)*.12,.09,.31,WOOD[i%3],(i%2)*.06,at(mid)+k*(s-mid)-.05,s,k).rotation.z=((i*7)%5-2)*.012;
+      for(const x of[-.75,.75])beam(.14,.16,to-from,'#5a3a22',x,at(mid)-.18,mid,k);
+    }
+    for(const x of[-1.1,1.1]){post(x,-.6);post(x,GAP+.6);rope(x,-.6,at(0)+1.2,2.5,at(2.5)+.15);rope(x,7.8,at(7.8)+.15,GAP+.6,at(GAP)+1.2);}
+    for(const x of[-.7,.7])beam(.2,DEEP,.2,'#5a3a22',x,at(5.15)-DEEP/2-.2,5.15);
+    // snapped planks dangling in the holes
+    for(const[s,x]of[[2.8,-.6],[2.85,.5],[7.5,.2]]){const m=beam(.3,.07,1.1,WOOD[1],x,at(s)-.6,s);m.rotation.x=1.25;}
+  }
+  if(q.kind==='logs'){
+    // balance along one log, hop across to the next
+    log(2.1,-.5,6.4,.3,rise*.9);log(8.2,.7,5.8,.26,rise*.9);
+    for(const[s,x]of[[4.6,-.5],[6,.7]])for(const k of[-1,1]){const m=beam(.14,DEEP,.14,'#5a3a22',x+k*.45,at(s)-DEEP/2-.3,s);m.rotation.z=k*.09;}
+  }
+  if(q.kind==='stones'){
+    // zigzag of rock pillars, each a different size
+    [[1.6,-.5,.65],[3.4,.6,.55],[5.1,-.5,.7],[6.8,.6,.55],[8.4,-.4,.6]].forEach(([s,side,r],i)=>{
+      const top=at(s)+[0,.1,0,.1,0][i],h=DEEP+1.5+q.yb-q.ya,m=mesh(new THREE.CylinderGeometry(r,r*1.5,h,9),['#85878a','#8c8d88','#a67c5b','#b9cddd','#5b4a48'][q.m],side,top-h/2,-s,g);
+      m.rotation.y=i;add({...spot(s,side),r:r+.05,top});
+    });
+  }
+  if(q.kind==='beams'){
+    // short beams on posts that step from side to side
+    [[.4,0,2.4],[3,-.9,1.5],[5.1,.4,1.5],[7.1,-.7,1.4],[9.6,0,2.2]].forEach(([s,side,len],i)=>{
+      deck(s,side,len,.42,at(s));beam(.7,.16,len,WOOD[i%3],side,at(s)-.08,s);
+      if(s>1&&s<9)beam(.24,DEEP+1,.24,'#5a3a22',side,at(s)-DEEP/2-.65,s);
+    });
+  }
+  // lanterns mark both ends
+  for(const s of[-1.3,GAP+1.3]){
+    beam(.12,1.9,.12,'#5a3a22',1.7,at(s)+.8,s);
+    beam(.26,.32,.26,'#fff1b8',1.7,at(s)+1.85,s).material.emissive.set('#ffb52e');
+  }
+  // water at the bottom, or lava on Ember Peak
+  const hot=q.m===4,pool=mesh(new THREE.RingGeometry(q.b+LIP-.6,q.a-LIP+.6,72,1),hot?'#ff6a1a':q.m===3?'#bfe6f7':'#3f9cc4',q.hx,q.ya-DEEP+.6,q.hz);
+  pool.rotation.x=-Math.PI/2;pool.castShadow=false;if(hot)pool.material.emissive.set('#ff3a00');
+  crossings.push({q,g,start:spot(-1.4,0),end:spot(GAP+1.4,0)});
+});
+// remember which side you came from, and put you back there if you fall in
+let below=true;
+function ravines(){
+  const me=cam.getWorldPosition(new THREE.Vector3()),q=ravineAt(me.x,me.z),feet=rig.position.y;
+  if(!q)return;
+  const d=Math.hypot(me.x-q.hx,me.z-q.hz);
+  if(onGround&&d>q.a-LIP*.7)below=true;
+  if(onGround&&d<q.b+LIP*.7)below=false;
+  if(feet>q.ya-2.5)return;
+  const c=crossings.find(c=>c.q===q),to=below?c.start:c.end;
+  rig.position.x+=to.x-me.x;rig.position.z+=to.z-me.z;rig.position.y=ground(to.x,to.z)+.1;
+  vy=0;onGround=true;glide.set(0,0,0);hands.forEach(h=>h.planted=null);rig.updateMatrixWorld(true);
+  note=q.m===4?'Too hot! Try that jump again':'Splash! Try that jump again';toast=2.5;beep(150,.3);hud();
+}
+
 // jumping and gravity
 let vy=0,onGround=true;
 function jump(){if(onGround&&!mode){vy=4.8;onGround=false;}}
@@ -838,6 +961,7 @@ function refresh(dt){
   if((tick-=dt)>0)return;tick=.2;
   const me=cam.getWorldPosition(new THREE.Vector3());
   for(const t of trees)t.g.visible=Math.hypot(t.g.position.x-me.x,t.g.position.z-me.z)<opts.view;
+  for(const c of crossings)c.g.visible=Math.hypot(c.g.position.x-me.x,c.g.position.z-me.z)<opts.view;
   const el=document.getElementById('map');if(!el?.getContext||!opts.map)return;
   drawMap(el.getContext('2d'),0,0,el.width);
 }
@@ -847,6 +971,7 @@ function drawMap(c,ox,oy,w){
   c.fillStyle='#5f9048';c.fillRect(0,0,w,w);
   const dot=(x,z,r,color)=>{c.fillStyle=color;c.beginPath();c.arc(P(x),P(z),r,0,7);c.fill();};
   HILLS.forEach(([x,z,r])=>{dot(x,z,r*w/380,'#7d8a70');dot(x,z,r*w/900,'#e8eef0');});
+  for(const q of RAVINES){c.strokeStyle=q.m===4?'#ff7a2a':'#4fb4d8';c.lineWidth=2;c.beginPath();c.arc(P(q.hx),P(q.hz),(q.a+q.b)/2*w/380,0,7);c.stroke();}
   c.strokeStyle='#e0bd84';c.lineWidth=3;
   for(const t of TRAILS){c.beginPath();t.forEach(([x,z],i)=>c[i?'lineTo':'moveTo'](P(x),P(z)));c.stroke();}
   dot(0,-6,9,'#c0392b');MESAS.forEach((m,i)=>dot(m.x,m.z,4,i?'#6ff0ff':'#ff7ad9'));
@@ -862,11 +987,11 @@ HILLS.forEach(([hx,hz,r],m)=>{
   const color=['#85878a','#8c8d88','#a67c5b','#b9cddd','#3f3234'][m];
   for(let i=0;i<70;i++){
     const a=i*2.4,d=9+Math.random()*(r-8),x=hx+Math.cos(a)*d,z=hz+Math.sin(a)*d,size=.5+Math.random()*1.5;
-    if(trailDist(x,z)<3+size||plats.some(q=>Math.hypot(x-q.x,z-q.z)<size+2))continue;
+    if(trailDist(x,z)<3+size||ravineAt(x,z,size))continue;
     const rock=mesh(new THREE.DodecahedronGeometry(size),color,x,ground(x,z)+size*.2,z);
     rock.scale.y=.6+Math.random()*1.1;rock.rotation.y=a;rocks.push({x,z,r:size*.8});
   }
-  const[sx,sz]=TRAILS[TRAILS.length-5+m][0],y=ground(sx,sz);
+  const[sx,sz]=TRAILS[TRAILS.length-5+m][0],y=ground(sx+2.6,sz);
   const top=MESAS[m].top,c=document.createElement('canvas');c.width=512;c.height=256;
   const q=c.getContext('2d');q.fillStyle=['#8a2f2f','#2f5d8a','#a85a20','#3b8ca8','#3a2430'][m];q.fillRect(0,0,512,256);
   q.fillStyle='#f5cd6a';q.textAlign='center';q.font='bold 70px Georgia,serif';q.fillText(NAMES[m],256,152);
@@ -985,7 +1110,7 @@ ren.setAnimationLoop(()=>{
     axe.rotation.set(.9-k*1.5,k*.3,k*.4);
   }
   guy.position.y=Math.sin(clock.elapsedTime*2)*.015;
-  updateFalls(dt);swingArms(dt);collide();gravity(dt);refresh(dt);breeze(clock.elapsedTime,dt);
+  updateFalls(dt);swingArms(dt);collide();gravity(dt);ravines();refresh(dt);breeze(clock.elapsedTime,dt);
   sky.position.copy(rig.position);clouds.rotation.y+=dt*.004;
   pollen.position.set(rig.position.x,rig.position.y+Math.sin(clock.elapsedTime*.6)*.25,rig.position.z);
   for(const c of[...flying]){c.v.y-=9*dt;c.m.position.addScaledVector(c.v,dt);
