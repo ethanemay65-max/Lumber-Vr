@@ -28,7 +28,7 @@
 <div id="quests"><button id="tab">Hide (Q)</button><b id="qname"></b><div id="bar"><div id="fill"></div></div><p id="qinfo"></p>
 <button id="savebtn">Save game</button> <button id="reset">New game</button><p id="saved">Saves automatically</p></div>
 <button id="gear">Settings (O)</button><div id="settings" class="closed"><b>Performance</b><label>Render distance<input type="range" id="o-view" min="45" max="220" step="5"></label><label>Shadows<input type="checkbox" id="o-shadows"></label><label>Sharp resolution<input type="checkbox" id="o-sharp"></label><label>Grass<input type="checkbox" id="o-grass"></label><label>Wind effects<input type="checkbox" id="o-wind"></label><label>Show chunk borders<input type="checkbox" id="o-chunks"></label><label>Map (M)<input type="checkbox" id="o-map"></label></div><canvas id="map" width="240" height="240"></canvas>
-<div id="help"><b>Timber Hollow</b><br><b>VR:</b> sticks move and turn, A jumps, X bag, Y settings, B or gripping the chest scroll opens quests, bag and map.<br><b>PC:</b> WASD, Space jumps, drag to look, click to chop or shop, I bag, O settings, M map, Q quests, hold V to see your monkey.</div>
+<div id="help"><b>Timber Hollow</b><br><b>VR:</b> sticks move and turn, A jumps, X bag, Y settings, B or gripping the chest scroll opens quests, bag and map. Trigger on your truck to drive, A gets out.<br><b>PC:</b> WASD, Space jumps, drag to look, click to chop or shop, I bag, E truck, O settings, M map, Q quests, hold V to see your monkey.</div>
 <script type="module">
 import * as THREE from 'three';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
@@ -145,6 +145,9 @@ const cyl=(r,h)=>new THREE.CylinderGeometry(r,r,h,8);
 const HILLS=[[0,-115,60,30,['bridge','logs']],[-105,-15,45,15,['bridge']],[100,45,68,34,['logs','stones','bridge']],[-20,145,55,28,['stones','beams']],[-125,-122,61,29,['beams','bridge','stones']]];
 const GAP=10,LIP=1.5,PEAK=7.5,DEEP=7;
 const TRAILS=[[[0,12],[2,-30]],[[-14,10],[-40,14]],[[28,4]],[[0,18],[8,55],[-25,85],[-70,70],[-62,20],[-40,14]],[[8,55]],[[-40,14],[-56,-40]]];
+const PLOTS=[{x:-18,z:34,ex:1,ez:0,price:150,k:0},{x:22,z:36,ex:-1,ez:0,price:400,k:1},{x:-38,z:38,ex:0,ez:-1,price:1000,k:2},{x:24,z:60,ex:-1,ez:0,price:2500,k:2}];
+const plotAt=(x,z,pad=0)=>PLOTS.find(p=>Math.max(Math.abs(x-p.x),Math.abs(z-p.z))<8+pad);
+TRAILS.push([[3.5,34],[-10,34]],[[3.9,36],[14,36]],[[-38,14],[-38,30]],[[8,55],[16,60]]);
 const TRAIL_END=[0,1,2,4,5];
 // each mountain is a list of slopes and ravines from its foot (h=0) to its peak
 const RAVINES=[];
@@ -186,6 +189,8 @@ function shapeAt(x,z){
     const ledge=u>=1?1:(Math.floor(t)+f*f*(3-2*f))/n,rough=Math.max(0,Math.min(1,(trailDist(x,z)-1.8)/3));
     total+=q.ya+(q.yb-q.ya)*(u+(ledge-u)*.75*rough)+Math.sin(x*.33)*Math.sin(z*.29)*1.3*rough*Math.sin(Math.PI*u);
   });
+  // land plots are level
+  for(const p of PLOTS)total*=Math.max(0,Math.min(1,(Math.max(Math.abs(x-p.x),Math.abs(z-p.z))-10)/5));
   return total;
 }
 // heights are stored on the same grid the ground is drawn with, so feet match what you see
@@ -220,8 +225,8 @@ const AXES=[['Wood',1,0,'#a9774a'],['Stone',1.5,30,'#8d8f91'],['Copper',2,80,'#c
 const SAWS=[['Rusty saw',0,1,1],['Iron saw',100,2,1],['Steel saw',500,3,1.25],['Diamond saw',2000,4,1.5]];
 let sawLv=0,speed=3;
 const STYLE=[{n:'Red cap',price:50,hat:1},{n:'Top hat',price:150,hat:2},{n:'Crown',price:1000,hat:3},{n:'Wizard hat',price:600,hat:4},{n:'Golden fur',price:300,fur:'#e8b830'},{n:'Blue fur',price:200,fur:'#3f6fd0'},{n:'Pink fur',price:250,fur:'#e87fb0'},{n:'Snow fur',price:500,fur:'#e8edf0'},{n:'Brown fur',price:0,fur:'#7b4f2c',own:true}];
-const GEAR=[{n:'Speed boots',price:250,boots:true},{n:'Lucky charm (+20% pay)',price:800,luck:true},{n:'Power gloves (+2 chop)',price:600,perk:true},{n:'Fertilizer (fast regrow)',price:500,perk:true}];
-const bag=[],planks=[];
+const GEAR=[{n:'Speed boots',price:250,boots:true},{n:'Lucky charm (+20% pay)',price:800,luck:true},{n:'Power gloves (+2 chop)',price:600,perk:true},{n:'Fertilizer (fast regrow)',price:500,perk:true},{n:'Big backpack (24 logs)',price:300,perk:true}];
+const bag=[],planks=[],bagSize=()=>GEAR[4].own?24:12;
 const trees=[],logs=[];
 
 const MESAS=[],plats=[];
@@ -238,14 +243,15 @@ function floorAt(x,z,feet){
   for(const p of plats){const t=deckTop(p,x,z);if(t!==null&&t<=feet+.35&&t>y)y=t;}
   return y;
 }
-function plant(k){
+function plant(k,spot){
   let x,z;
-  do{
+  if(spot)({x,z}=spot);
+  else do{
     // rare kinds grow on top of the mesas
     const m=k===3?MESAS[[1,2,3][Math.random()*3|0]]:k===4?MESAS[Math.random()<.5?0:4]:null;
     const a=Math.random()*Math.PI*2,r=m?Math.random()*4.5:k===2?60+Math.random()*95:33+Math.random()*100;
     x=(m?m.x:0)+Math.cos(a)*r;z=(m?m.z:0)+Math.sin(a)*r;
-  }while(trees.some(t=>Math.hypot(x-t.g.position.x,z-t.g.position.z)<2)||(k<3&&(Math.hypot(x,z+6)<33||trailDist(x,z)<3.5||ravineAt(x,z,2)||MESAS.some(o=>Math.hypot(x-o.x,z-o.z)<12))));
+  }while(trees.some(t=>Math.hypot(x-t.g.position.x,z-t.g.position.z)<2)||(k<3&&(Math.hypot(x,z+6)<33||trailDist(x,z)<3.5||ravineAt(x,z,2)||plotAt(x,z,3)||MESAS.some(o=>Math.hypot(x-o.x,z-o.z)<12))));
   const g=new THREE.Group();g.position.set(x,floorAt(x,z,999),z);scene.add(g);
   mesh(cyl(.2,2.4),KINDS[k][0],0,1.2,0,g);
   [[1.2,1.3,2.5],[.95,1.2,3.2],[.65,1.1,3.9]].forEach(([r,h,y])=>mesh(foliage(k,r,h),KINDS[k][1],0,y,0,g));
@@ -256,7 +262,7 @@ function plant(k){
   }
   const gold=k<3&&Math.random()<.07;
   if(gold)g.children.forEach(m=>{m.material.color.set('#ffd23f');m.material.emissive.set('#8a6500');});
-  trees.push({g,k,gold,hp:KINDS[k][2]});
+  trees.push({g,k,gold,spot,hp:KINDS[k][2]});
 }
 [130,60,35,10,6].forEach((n,k)=>{for(let i=0;i<n;i++)plant(k);});
 const falling=[];
@@ -282,7 +288,7 @@ function updateFalls(dt){
       const l=mesh(cyl(.14,.8),KINDS[f.t.k][0],x,floorAt(x,z,g.position.y)+.14,z);
       l.rotation.z=Math.PI/2;l.userData.v=KINDS[f.t.k][3];logs.push(l);
     }
-    setTimeout(()=>plant(f.t.k),GEAR[3].own?8000:20000);
+    setTimeout(()=>plant(f.t.k,f.t.spot),GEAR[3].own?8000:20000);
   }
 }
 
@@ -304,7 +310,7 @@ const rocks=[];
 const tuft=new THREE.InstancedMesh(new THREE.ConeGeometry(.08,.25,4),new THREE.MeshLambertMaterial({color:'#5c8a45'}),7000);
 const d=new THREE.Object3D();
 for(let i=0;i<7000;i++){
-  let x,z;do{x=Math.random()*240-120;z=Math.random()*240-120;}while(Math.hypot(x,z+6)<30||trailDist(x,z)<2.4||ravineAt(x,z,.5));
+  let x,z;do{x=Math.random()*240-120;z=Math.random()*240-120;}while(Math.hypot(x,z+6)<30||trailDist(x,z)<2.4||ravineAt(x,z,.5)||plotAt(x,z));
   d.position.set(x,ground(x,z)+.12,z);d.updateMatrix();tuft.setMatrixAt(i,d.matrix);
 }
 scene.add(tuft);
@@ -314,7 +320,7 @@ for(let i=0;i<48;i++){
 }
 for(let i=0;i<260;i++){
   const r=.2+Math.random()*.6,x=Math.random()*300-150,z=Math.random()*300-150;
-  if(Math.hypot(x,z+6)<33||trailDist(x,z)<3||ravineAt(x,z,1)||HILLS.some(([hx,hz])=>Math.hypot(x-hx,z-hz)<12))continue;
+  if(Math.hypot(x,z+6)<33||trailDist(x,z)<3||ravineAt(x,z,1)||plotAt(x,z,1)||HILLS.some(([hx,hz])=>Math.hypot(x-hx,z-hz)<12))continue;
   mesh(new THREE.DodecahedronGeometry(r),'#9aa09a',x,ground(x,z)+.15,z);rocks.push({x,z,r});
 }
 
@@ -331,7 +337,7 @@ function draw(msg=''){
   const c=cv.getContext('2d');
   c.fillStyle='#20362c';c.fillRect(0,0,1024,256);
   c.fillStyle='#f3f7ee';c.textAlign='center';c.font='bold 72px system-ui';
-  c.fillText(`$${money}   Logs: ${bag.length}   Planks: ${planks.length}`,512,90);
+  c.fillText(`$${money}   Logs: ${bag.length}/${bagSize()}   Planks: ${planks.length}`,512,90);
   c.font='42px system-ui';
   c.fillText('Saw logs outside, sell planks at the Lumber Market.',512,165);
   c.fillStyle='#f5cd6a';c.fillText(msg,512,228);tex.needsUpdate=true;
@@ -339,10 +345,12 @@ function draw(msg=''){
 draw('Chop a tree to begin');
 const pc=document.createElement('canvas');pc.width=768;pc.height=960;
 const ptex=new THREE.CanvasTexture(pc);ptex.colorSpace=THREE.SRGBColorSpace;
-const panel=new THREE.Mesh(new THREE.PlaneGeometry(.8,1),new THREE.MeshBasicMaterial({map:ptex,depthTest:false,fog:false}));
+const panel=new THREE.Mesh(new THREE.PlaneGeometry(.8,1),new THREE.MeshBasicMaterial({map:ptex,depthTest:false,fog:false,transparent:true}));
 panel.renderOrder=10;panel.visible=false;scene.add(panel);
 let mode='';
 function rows(){
+  if(mode==='truck')return truckRows();
+  if(mode.startsWith('plot'))return plotRows(PLOTS[+mode[4]]);
   if(mode==='quests'){const[text,,need,reward]=current();
     return [{label:text,tag:`${done}/${need}`,go(){}},{label:`Reward: $${reward}`,tag:'',go(){}},
       ...QUESTS.slice(qi+1,qi+4).map(q=>({label:`Next: ${q[0]}`,tag:`$${q[3]}`,go(){}}))];}
@@ -370,9 +378,9 @@ function pay(n){if(money<n)return false;money-=n;beep(660,.2);return true;}
 function paint(note=''){
   const c=pc.getContext('2d');c.fillStyle='#20362c';c.fillRect(0,0,768,960);
   c.textAlign='left';c.fillStyle='#f5cd6a';c.font='bold 44px system-ui';
-  c.fillText({axes:'Axe shop',saw:'Saw works',sell:'Lumber Market',vrset:'Settings',map:'Map',quests:'Quest scroll',style:'Boutique',gear:'Gear counter',bag:'Inventory'}[mode],32,58);
+  c.fillText({axes:'Axe shop',saw:'Saw works',sell:'Lumber Market',vrset:'Settings',map:'Map',quests:'Quest scroll',style:'Boutique',gear:'Gear counter',bag:'Inventory',truck:'Log truck'}[mode]||`Land plot ${+mode[4]+1}`,32,58);
   c.fillStyle='#f3f7ee';c.font='30px system-ui';
-  c.fillText(note||`$${money}   Logs: ${bag.length} (worth $${bag.reduce((a,b)=>a+b,0)})`,32,104);
+  c.fillText(note||`$${money}   Logs: ${bag.length}/${bagSize()} (worth $${bag.reduce((a,b)=>a+b,0)})`,32,104);
   rows().forEach((r,i)=>{
     const y=128+i*80;c.fillStyle='#31503f';c.beginPath();c.roundRect(16,y+4,736,72,16);c.fill();c.strokeStyle='#ffffff30';c.lineWidth=2;c.stroke();
     if(r.color){c.fillStyle=r.color;c.fillRect(32,y+20,40,40);}
@@ -397,23 +405,28 @@ function press(uv){
   const y=(1-uv.y)*960;
   if(y>868){const next={quests:'bag',bag:'map',map:'quests'}[mode];if(next&&uv.x<.5){mode=next;return paint();}return close();}
   const r=rows()[Math.floor((y-128)/80)];if(!r)return;
-  paint(r.go()||'');draw();
+  const msg=r.go()||'';if(mode)paint(msg);draw();
 }
+function say(text,time=2.5){note=text;toast=time;hud();}
 function stash(l){
+  if(bag.length>=bagSize()){if(!toast)say(truck.own?'Bag full! Use your truck':'Bag full! Go saw your logs');return;}
   bag.push(l.userData.v);scene.remove(l);logs.splice(logs.indexOf(l),1);
   beep(330,.08);draw('Log added to your bag');
 }
-const stack=new THREE.Group();
+let sawSpot=mill;const stack=new THREE.Group();
 function showPlanks(){
   stack.clear();
-  for(let i=0;i<Math.min(planks.length*2,30);i++)mesh(box(.18,.07,.8),'#d9ad6c',mill.x+.9+(i%5)*.2,.05+Math.floor(i/5)*.08,mill.z,stack);
+  for(let i=0;i<Math.min(planks.length*2,30);i++)mesh(box(.18,.07,.8),'#d9ad6c',sawSpot.x+.9+(i%5)*.2,.08+Math.floor(i/5)*.08,sawSpot.z,stack);
 }
 scene.add(stack);
-function sawLogs(){
+function sawLogs(at=mill){
+  sawSpot=at;
+  if(truck.own&&truck.cargo.length&&Math.hypot(truck.x-at.x,truck.z-at.z)<14){bag.push(...truck.cargo);truck.cargo.length=0;showCargo();}
   const max=SAWS[sawLv][2],ok=bag.filter(v=>KINDS.findIndex(k=>k[3]===v)<=max);
-  if(!ok.length)return draw(bag.length?'Your saw is too weak. Upgrade at Saw works':'Your bag has no logs');
+  if(!ok.length){const why=bag.length?'Your saw is too weak. Upgrade at Saw works':'Your bag has no logs';say(why);return draw(why);}
   const rest=bag.filter(v=>!ok.includes(v));bag.length=0;bag.push(...rest);
   planks.push(...ok);quest('saw',ok.length);showPlanks();beep(200,.4);
+  say(`${ok.length} logs cut into planks`);
   draw(rest.length?'Sawed. Rare logs need a better saw':'Planks ready. Sell them at the Lumber Market');
 }
 const plankValue=()=>Math.round(planks.reduce((a,b)=>a+b,0)*SAWS[sawLv][3]*(GEAR[1].own?1.2:1));
@@ -454,8 +467,8 @@ const hands=[0,1].map(i=>{
   h.addEventListener('selectstart',()=>{
     aim();
     if(mode){const hit=ray.intersectObject(panel)[0];if(hit)press(hit.uv);return;}
-    const b=ray.intersectObject(button)[0];
-    if(b&&b.distance<4)return sawLogs();
+    const w=saws.find(w=>{const b=ray.intersectObject(w.button)[0];return b&&b.distance<4;});
+    if(w)return sawLogs(w.at);
     visit();
   });
   return s;
@@ -493,7 +506,8 @@ ren.domElement.addEventListener('pointerup',e=>{
   if(mode){const hit=ray.intersectObject(panel)[0];if(hit)press(hit.uv);return;}
   const near=o=>{const h=ray.intersectObject(o,true)[0];return h&&h.distance<4;};
   if(visit())return;
-  if(near(button))return sawLogs();
+  const w=saws.find(w=>near(w.button));
+  if(w)return sawLogs(w.at);
   const l=logs.find(near);
   if(l)return stash(l);
   swing=1;
@@ -502,6 +516,7 @@ ren.domElement.addEventListener('pointerup',e=>{
 });
 
 const button=mesh(cyl(.09,.08),'#e02b20',mill.x+.34,.86,mill.z+.24);
+const saws=[{button,at:mill}];
 
 // monkey player
 const FUR='#7b4f2c',SKIN='#d9a77a';
@@ -648,6 +663,9 @@ tag('Gloves $600',gloves);
 const fert=display(3,5.2,2.4,-18.8);
 mesh(box(.32,.42,.18),'#4f8a3c',0,-.08,0,fert);mesh(new THREE.ConeGeometry(.09,.18,6),'#b7e06a',0,.22,0,fert);
 tag('Fertilizer $500',fert);
+const pack=display(3,1.6,1.65,-18.8);
+mesh(box(.36,.4,.2),'#3f6b45',0,-.09,0,pack);mesh(box(.28,.18,.1),'#2f5236',0,-.17,.14,pack);mesh(box(.38,.08,.22),'#8a6238',0,.1,0,pack);
+tag('Backpack $300',pack);
 
 // wall to wall counters
 function longCounter(i,x,z,w){
@@ -697,7 +715,7 @@ const BODY=.3,pos=new THREE.Vector3();
 function collide(){
   cam.getWorldPosition(pos);let x=pos.x,z=pos.z;
   const feet=rig.position.y;
-  const circles=[...plats.filter(p=>p.r&&p.top>feet+.35),...(feet<3?town:[]),...rocks,...trees.filter(t=>Math.abs(t.g.position.y-feet)<3).map(t=>({x:t.g.position.x,z:t.g.position.z,r:.3}))];
+  const circles=[...plats.filter(p=>p.r&&p.top>feet+.35),...(feet<3?town:[]),...(Math.abs(truck.y-feet)<1.5?truckParts(truck.x,truck.z,truck.yaw):[]),...rocks,...trees.filter(t=>Math.abs(t.g.position.y-feet)<3).map(t=>({x:t.g.position.x,z:t.g.position.z,r:.3}))];
   for(const c of circles){
     const dx=x-c.x,dz=z-c.z,d=Math.hypot(dx,dz)||.001,min=c.r+BODY;
     if(d<min){x=c.x+dx/d*min;z=c.z+dz/d*min;}
@@ -917,7 +935,7 @@ function ravines(){
 
 // jumping and gravity
 let vy=0,onGround=true;
-function jump(){if(onGround&&!mode){vy=4.8;onGround=false;}}
+function jump(){if(driving)return leaveTruck();if(onGround&&!mode){vy=4.8;onGround=false;}}
 function gravity(dt){
   const me=cam.getWorldPosition(new THREE.Vector3()),floor=floorAt(me.x,me.z,rig.position.y);
   if(onGround&&rig.position.y-floor<.4)rig.position.y=floor;
@@ -953,6 +971,7 @@ document.getElementById('gear')?.addEventListener('click',toggleSettings);
 apply();
 addEventListener('keydown',e=>{
   if(e.code==='Space'){e.preventDefault?.();jump();}
+  if(e.code==='KeyE'){if(driving)leaveTruck();else if(!mode&&truck.own&&nearTruck())enterTruck();}
   if(e.code==='KeyO')toggleSettings();
   if(e.code==='KeyM'){opts.map=!opts.map;apply();}
 });
@@ -961,6 +980,7 @@ function refresh(dt){
   if((tick-=dt)>0)return;tick=.2;
   const me=cam.getWorldPosition(new THREE.Vector3());
   for(const t of trees)t.g.visible=Math.hypot(t.g.position.x-me.x,t.g.position.z-me.z)<opts.view;
+  for(const p of PLOTS)p.g.visible=Math.hypot(p.x-me.x,p.z-me.z)<opts.view+10;
   for(const c of crossings)c.g.visible=Math.hypot(c.g.position.x-me.x,c.g.position.z-me.z)<opts.view;
   const el=document.getElementById('map');if(!el?.getContext||!opts.map)return;
   drawMap(el.getContext('2d'),0,0,el.width);
@@ -974,6 +994,8 @@ function drawMap(c,ox,oy,w){
   for(const q of RAVINES){c.strokeStyle=q.m===4?'#ff7a2a':'#4fb4d8';c.lineWidth=2;c.beginPath();c.arc(P(q.hx),P(q.hz),(q.a+q.b)/2*w/380,0,7);c.stroke();}
   c.strokeStyle='#e0bd84';c.lineWidth=3;
   for(const t of TRAILS){c.beginPath();t.forEach(([x,z],i)=>c[i?'lineTo':'moveTo'](P(x),P(z)));c.stroke();}
+  for(const p of PLOTS){c.fillStyle=p.own?'#f5cd6a':'#a5835a';c.fillRect(P(p.x-8),P(p.z-8),16*w/380,16*w/380);}
+  dot(truck.x,truck.z,4,truck.own?'#ff8a3c':'#777777');
   dot(0,-6,9,'#c0392b');MESAS.forEach((m,i)=>dot(m.x,m.z,4,i?'#6ff0ff':'#ff7ad9'));
   cam.getWorldDirection(fwd);c.strokeStyle='#ffffff';c.lineWidth=3;
   c.beginPath();c.moveTo(P(me.x),P(me.z));c.lineTo(P(me.x)+fwd.x*16,P(me.z)+fwd.z*16);c.stroke();dot(me.x,me.z,5,'#ffffff');
@@ -1004,11 +1026,229 @@ HILLS.forEach(([hx,hz,r],m)=>{
 const lava=mesh(new THREE.TorusGeometry(5.6,.28,8,32),'#ff6a1a',MESAS[4].x,MESAS[4].top+.1,MESAS[4].z);
 lava.rotation.x=Math.PI/2;lava.material.emissive.set('#ff4a00');
 
+// log truck: bed size and engine can be upgraded
+const BEDS=[[24,0],[48,900],[96,2500]];
+const truck={x:22,z:2,y:0,yaw:-Math.PI/2,v:0,own:false,bed:0,engine:false,cargo:[],g:new THREE.Group(),wheels:[],load:[]};
+let driving=false;
+truck.g.rotation.order='YXZ';scene.add(truck.g);
+{
+  const t=truck.g,red='#b8352a',dark='#2b3238',steel='#a9b2b8',add=(w,h,l,c,x,y,z)=>mesh(box(w,h,l),c,x,y,z,t);
+  add(1.5,.22,5.2,dark,0,.62,.1);
+  add(1.5,.55,1.25,red,0,1.02,-2.05);add(1.56,.08,1.3,'#8f281f',0,1.32,-2.05);
+  add(1.1,.4,.06,steel,0,1,-2.7);for(let i=0;i<5;i++)add(.05,.36,.04,dark,-.4+i*.2,1,-2.74);
+  add(1.95,.2,.16,steel,0,.6,-2.78);
+  for(const k of[-1,1]){
+    const lamp=mesh(cyl(.13,.08),'#fff1b8',k*.62,1.05,-2.72,t);lamp.rotation.x=Math.PI/2;lamp.material.emissive.set('#ffca5a');
+    add(.42,.1,1.15,red,k*.92,1.08,-2);
+    add(.08,.62,1.45,red,k*.95,1.1,-.7);add(.1,.06,.2,steel,k*.97,1.2,-.4);
+    add(.08,1.45,.08,red,k*.93,2.05,-1.4);add(.08,1.45,.08,red,k*.93,2.05,0);
+    add(.2,.16,.05,dark,k*1.12,1.6,-1.3);
+    add(.08,.16,2.7,'#8a5a34',k*.98,1.28,1.45);add(.08,.16,2.7,'#8a5a34',k*.98,1.62,1.45);
+    for(const z of[.25,1.45,2.65])add(.1,1,.1,'#5a3a22',k*.98,1.3,z);
+    add(.16,.14,.05,'#ff4a3a',k*.75,.72,2.74);
+    for(const z of[-1.95,1.75]){
+      const w=new THREE.Group();w.position.set(k*.92,.45,z);t.add(w);truck.wheels.push(w);
+      mesh(cyl(.45,.3),'#1f2326',0,0,0,w).rotation.z=Math.PI/2;mesh(cyl(.2,.32),steel,0,0,0,w).rotation.z=Math.PI/2;
+      for(let i=0;i<4;i++){const b=mesh(box(.33,.07,.32),dark,0,0,0,w);b.rotation.x=i*Math.PI/4;}
+    }
+  }
+  add(1.9,.1,1.5,dark,0,.76,-.7);add(2,.1,1.6,red,0,2.8,-.7);add(1.9,.75,.06,red,0,1.15,.05);
+  add(1.7,.14,.5,'#6b4428',0,1.15,-.2);
+  add(1.75,.12,.3,dark,0,1.4,-1.35);
+  const glass=add(1.8,1.25,.03,'#cfeaf5',0,2.12,-1.42);glass.material.transparent=true;glass.material.opacity=.14;glass.castShadow=false;
+  const wheel=mesh(new THREE.TorusGeometry(.2,.025,8,20),dark,-.42,1.62,-1.08,t);wheel.rotation.x=-.5;truck.steer=wheel;
+  mesh(box(.36,.03,.03),dark,0,0,0,wheel);
+  add(2,.1,2.75,'#8a5a34',0,.86,1.45);
+  for(let i=0;i<24;i++){
+    const l=mesh(cyl(.13,2.4),'#7a5233',-.75+(i%6)*.3,1.05+Math.floor(i/6)*.25,1.45,t);
+    l.rotation.x=Math.PI/2;l.visible=false;truck.load.push(l);
+  }
+}
+const bedSize=()=>BEDS[truck.bed][0];
+function showCargo(){
+  const shown=Math.ceil(truck.cargo.length/bedSize()*24);
+  truck.load.forEach((l,i)=>{l.visible=i<shown;if(i<shown)l.material.color.set(KINDS.find(k=>k[3]===truck.cargo[Math.floor(i*truck.cargo.length/shown)])[0]);});
+}
+// three circles stand in for the truck body
+const truckParts=(x,z,yaw)=>[-1.7,0,1.7].map(k=>({x:x+Math.sin(yaw)*k,z:z+Math.cos(yaw)*k,r:1.05}));
+const nearTruck=()=>{const me=cam.getWorldPosition(new THREE.Vector3());return Math.hypot(me.x-truck.x,me.z-truck.z)<6;};
+// how deep the truck would be stuck in something at this spot
+function stuck(x,z,yaw){
+  let deep=0;
+  for(const p of truckParts(x,z,yaw)){
+    const hit=(c,r)=>{const d=p.r+r-Math.hypot(p.x-c.x,p.z-c.z);if(d>0)deep+=d;};
+    for(const t of trees)hit(t.g.position,.25);
+    for(const r of rocks)if(r.r>.4)hit(r,r.r*.8);
+    for(const c of town)hit(c,c.r);
+    for(const[x0,x1,z0,z1]of BOXES){
+      const d=Math.min(p.x-x0,x1-p.x,p.z-z0,z1-p.z)+p.r;if(d>0)deep+=d;
+    }
+    const q=ravineAt(p.x,p.z,1.5);
+    if(q){const d=Math.hypot(p.x-q.hx,p.z-q.hz);deep+=Math.min(q.a+1.5-d,d-q.b+1.5);}
+    deep+=Math.max(0,Math.hypot(p.x,p.z)-188);
+  }
+  return deep;
+}
+function settle(){
+  const f=k=>ground(truck.x-Math.sin(truck.yaw)*k,truck.z-Math.cos(truck.yaw)*k),s=k=>ground(truck.x+Math.cos(truck.yaw)*k,truck.z-Math.sin(truck.yaw)*k);
+  const front=f(1.9),back=f(-1.9);
+  truck.y=(front+back)/2;
+  truck.g.position.set(truck.x,truck.y,truck.z);
+  truck.g.rotation.set(Math.atan2(front-back,3.8),truck.yaw,Math.atan2(s(.9)-s(-.9),1.8));
+}
+function enterTruck(){
+  close();driving=true;truck.v=0;vy=0;glide.set(0,0,0);
+  cam.getWorldDirection(fwd);
+  spin(truck.yaw-Math.atan2(-fwd.x,-fwd.z));
+  const me=cam.getWorldPosition(new THREE.Vector3()),c=Math.cos(truck.yaw),n=Math.sin(truck.yaw);
+  rig.position.x+=truck.x-.42*c-.55*n-me.x;rig.position.z+=truck.z+.42*n-.55*c-me.z;
+  rig.position.y=truck.y+.72;rig.updateMatrixWorld(true);
+  say(ren.xr.isPresenting?'Left stick drives, A gets out':'WASD drives, E gets out',4);
+}
+function leaveTruck(){
+  driving=false;truck.v=0;
+  const me=cam.getWorldPosition(new THREE.Vector3()),c=Math.cos(truck.yaw),n=Math.sin(truck.yaw);
+  // step out on whichever side is free
+  const side=[-2.1,2.1].find(k=>{const x=truck.x+c*k,z=truck.z-n*k;return !ravineAt(x,z)&&![...trees.map(t=>t.g.position),...town].some(o=>Math.hypot(o.x-x,o.z-z)<(o.r||.3)+.4);})||-2.1;
+  rig.position.x+=truck.x+c*side-me.x;rig.position.z+=truck.z-n*side-me.z;
+  rig.position.y=ground(truck.x+c*side,truck.z-n*side);vy=0;onGround=true;rig.updateMatrixWorld(true);
+}
+function drive(dt){
+  let gas=0,turn=0;
+  if(ren.xr.isPresenting){
+    const a=hands.find(h=>h.src?.handedness==='left')?.src.gamepad?.axes;
+    if(a){gas=Math.abs(a[3])>.15?-a[3]:0;turn=Math.abs(a[2])>.15?-a[2]:0;}
+  }else{gas=(keys.KeyW|0)-(keys.KeyS|0);turn=(keys.KeyA|0)-(keys.KeyD|0);}
+  if(mode)gas=turn=0;
+  const top=(truck.engine?16:11)*(gas<0?.45:1),hill=Math.sin(truck.g.rotation.x)*Math.sign(truck.v);
+  const want=gas*top*(1-Math.max(0,hill)*.7);
+  truck.v+=Math.max(-14*dt,Math.min(9*dt,want-truck.v));
+  if(!gas&&Math.abs(truck.v)<.15)truck.v=0;
+  const spinBy=turn*Math.min(1,Math.abs(truck.v)/4)*Math.sign(truck.v)*.95*dt;
+  const before=stuck(truck.x,truck.z,truck.yaw);
+  let yaw=truck.yaw+spinBy;
+  if(spinBy&&stuck(truck.x,truck.z,yaw)>before+.001)yaw=truck.yaw;
+  const x=truck.x-Math.sin(yaw)*truck.v*dt,z=truck.z-Math.cos(yaw)*truck.v*dt;
+  const old={...truck},k=2*Math.sign(truck.v);
+  const cliff=k&&ground(x-Math.sin(yaw)*k,z-Math.cos(yaw)*k)-ground(x,z)>2.4;
+  truck.yaw=yaw;
+  if(cliff||stuck(x,z,yaw)>before+.001){if(Math.abs(truck.v)>3)beep(70,.15);truck.v*=-.15;}
+  else{truck.x=x;truck.z=z;}
+  settle();
+  // carry the player along with the cab
+  const dy=truck.yaw-old.yaw,px=rig.position.x-old.x,pz=rig.position.z-old.z,c=Math.cos(dy),n=Math.sin(dy);
+  rig.position.set(truck.x+px*c+pz*n,truck.y+.72,truck.z-px*n+pz*c);rig.rotation.y+=dy;rig.updateMatrixWorld(true);
+  truck.wheels.forEach((w,i)=>{w.rotation.order='YXZ';w.rotation.x-=truck.v*dt/.45;if(i%2===0)w.rotation.y=turn*.4;});
+  truck.steer.rotation.z=turn*1.2;
+}
+// logs near the truck get loaded, and workers earn while you play
+function hauling(dt){
+  if(truck.own)for(const l of logs.filter(l=>Math.hypot(l.position.x-truck.x,l.position.z-truck.z)<3.4)){
+    if(truck.cargo.length>=bedSize()){if(!toast)say('Truck is full! Drive to a saw');break;}
+    truck.cargo.push(l.userData.v);scene.remove(l);logs.splice(logs.indexOf(l),1);beep(260,.1);showCargo();
+    say(`Truck: ${truck.cargo.length}/${bedSize()} logs`);
+  }
+  for(const p of PLOTS)if(p.built[4])p.cash=Math.min(300,p.cash+dt);
+}
+function truckRows(){
+  if(!truck.own)return [{label:'Log truck, carries 24 logs',tag:'$400',go(){if(!pay(400))return 'Not enough money';truck.own=true;garage('YOUR TRUCK');quest('truck',1);return 'It is yours! Press Drive';}}];
+  const next=BEDS[truck.bed+1];
+  return [
+    driving?{label:'Get out',tag:'',go(){close();leaveTruck();}}:{label:'Drive',tag:nearTruck()?'Go':'Too far',go(){if(!nearTruck())return 'Bring the truck here first';enterTruck();}},
+    {label:'Load my bag into the truck',tag:`${truck.cargo.length}/${bedSize()}`,go(){
+      if(!nearTruck())return 'The truck is too far away';
+      truck.cargo.push(...bag.splice(0,bedSize()-truck.cargo.length));showCargo();}},
+    next?{label:`Bigger bed, ${next[0]} logs`,tag:`$${next[1]}`,go(){if(!pay(next[1]))return 'Not enough money';truck.bed++;showCargo();}}:{label:'Biggest bed',tag:'Owned',go(){}},
+    {label:'Faster engine',tag:truck.engine?'Owned':'$700',go(){if(truck.engine)return;if(!pay(700))return 'Not enough money';truck.engine=true;}},
+    {label:'Bring truck to its parking spot',tag:'Free',go(){if(driving)return 'Get out first';Object.assign(truck,{x:22,z:2,yaw:-Math.PI/2,v:0});settle();}}
+  ];
+}
+// a sign whose words can change
+function signpost(x,z,turn,y=0){
+  const g=new THREE.Group();g.position.set(x,y,z);g.rotation.y=turn;scene.add(g);
+  for(const k of[-.7,.7])mesh(box(.12,1.9,.12),'#5a3a22',k,.95,0,g);
+  mesh(box(1.9,.95,.08),'#8a5a34',0,1.55,0,g);
+  const c=document.createElement('canvas');c.width=512;c.height=256;
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
+  for(const k of[1,-1]){const m=new THREE.Mesh(new THREE.PlaneGeometry(1.7,.8),new THREE.MeshBasicMaterial({map:t,toneMapped:false}));m.position.set(0,1.55,k*.05);if(k<0)m.rotation.y=Math.PI;g.add(m);}
+  const write=(a,b='')=>{
+    const q=c.getContext('2d');q.fillStyle='#f5cd6a';q.fillRect(0,0,512,256);q.fillStyle='#20362c';q.textAlign='center';
+    q.font='bold 58px system-ui';q.fillText(a,256,b?110:148);q.font='44px system-ui';q.fillText(b,256,190);t.needsUpdate=true;
+  };
+  return{g,write};
+}
+const garageSign=signpost(19.4,3.6,0),garage=a=>garageSign.write(a,truck.own?'Click for menu':'$400');
+garage('LOG TRUCK');stands.push([[truck.g,garageSign.g],'truck']);settle();
+
+// land plots
+const BUILDS=[['Log cabin (you start here)',200],['Tree farm (6 trees)',300],['Fence and lanterns',100],['Your own saw',600],['Worker (earns $60 a minute)',1200]];
+PLOTS.forEach((p,i)=>{
+  p.own=false;p.built=BUILDS.map(()=>false);p.cash=0;
+  p.g=new THREE.Group();p.g.position.set(p.x,0,p.z);p.g.rotation.y=p.turn=Math.atan2(p.ex,p.ez);scene.add(p.g);
+  const c=Math.cos(p.turn),n=Math.sin(p.turn);
+  p.spot=(x,z)=>({x:p.x+x*c+z*n,z:p.z-x*n+z*c});
+  p.solid=(x,z,w,d)=>{const a=p.spot(x,z),flip=Math.abs(n)>.5,W=flip?d:w,D=flip?w:d;BOXES.push([a.x-W/2,a.x+W/2,a.z-D/2,a.z+D/2]);};
+  p.dirt=mesh(box(16,.06,16),'#93b06a',0,.02,0,p.g);p.dirt.castShadow=false;
+  for(const x of[-8,8])for(const z of[-8,8])mesh(box(.2,1,.2),'#e9e2cf',x,.5,z,p.g);
+  p.rope=[];
+  for(const k of[-8,8]){p.rope.push(mesh(box(16,.05,.05),'#d0453a',0,.8,k,p.g),mesh(box(.05,.05,16),'#d0453a',k,.8,0,p.g));}
+  const at=p.spot(3.4,9);p.sign=signpost(at.x,at.z,p.turn);
+  p.sign.write(`PLOT ${i+1}`,`For sale $${p.price}`);
+  stands.push([[p.sign.g],'plot'+i]);
+});
+function claim(p){
+  p.own=true;p.rope.forEach(r=>r.visible=false);p.dirt.material.color.set('#b8935f');p.sign.write('YOUR LAND','Click to build');
+}
+function build(p,b){
+  p.built[b]=true;const g=p.g;
+  if(b===0){
+    const x=-3.8,z=-4;
+    mesh(box(4.6,.3,4),'#a9adb0',x,.15,z,g);
+    for(let i=0;i<8;i++)for(const k of[-1,1]){
+      const a=mesh(cyl(.17,4.5),i%2?'#8a5a34':'#7a4f2d',x,.45+i*.31,z+k*1.7,g);a.rotation.z=Math.PI/2;
+      const s=mesh(cyl(.17,3.8),i%2?'#7a4f2d':'#8a5a34',x+k*2,.6+i*.31,z,g);s.rotation.x=Math.PI/2;
+    }
+    gable(x,2.95,z,5.2,4.8,1.6,'#a8432f','#8a5a34',g);
+    mesh(box(.95,1.9,.12),'#3f2717',x,1.2,z+1.88,g);mesh(ball3(.05),'#f2c230',x+.32,1.2,z+1.97,g);
+    for(const k of[-1.35,1.35])pane(x+k,1.6,z+1.86,0,g);
+    mesh(box(1.5,.16,.8),'#a9adb0',x,.1,z+2.3,g);
+    p.solid(x,z,4.6,4);
+  }
+  if(b===1){
+    mesh(box(7,.05,6.4),'#6b4a30',4,.05,-4.2,g).castShadow=false;
+    for(const x of[1.6,4,6.4])for(const z of[-6.2,-2.6])plant(p.k,p.spot(x,z));
+  }
+  if(b===2){
+    const rail=(x,z,l,turn)=>{for(const y of[.45,.85]){const m=mesh(box(l,.12,.08),'#9b673c',x,y,z,g);m.rotation.y=turn;}};
+    rail(0,-8,16,0);rail(-8,0,16,Math.PI/2);rail(8,0,16,Math.PI/2);rail(-5,8,6,0);rail(5,8,6,0);
+    for(let k=-8;k<=8;k+=2)for(const[x,z]of[[k,-8],[-8,k],[8,k],...(Math.abs(k)>1?[[k,8]]:[])])mesh(box(.16,1.1,.16),'#8a5a34',x,.55,z,g);
+    for(const x of[-2,2]){mesh(box(.14,2,.14),'#5a3a22',x,1,8,g);mesh(box(.3,.34,.3),'#fff1b8',x,2.1,8,g).material.emissive.set('#ffb52e');}
+    p.solid(0,-8,16,.2);p.solid(-8,0,.2,16);p.solid(8,0,.2,16);p.solid(-5,8,6,.2);p.solid(5,8,6,.2);
+  }
+  if(b===3){
+    mesh(box(1.05,.8,.75),'#44545c',4.5,.4,3.6,g);
+    mesh(new THREE.CylinderGeometry(.32,.32,.04,14),'#cfd8dc',4.5,.92,3.6,g).rotation.x=Math.PI/2;
+    saws.push({button:mesh(cyl(.09,.08),'#e02b20',4.84,.86,3.84,g),at:p.spot(4.5,3.6)});
+    p.solid(4.5,3.6,1.1,.8);
+  }
+  if(b===4){
+    person(g,-5,3,'#3d7a3d','#c98b3a');
+    mesh(box(1.1,.6,.7),'#8a5a34',-3.7,.35,3,g);mesh(box(1.16,.14,.76),'#f2c230',-3.7,.7,3,g);
+    const s=p.spot(-3.7,3);town.push({...s,r:.6},{...p.spot(-5,3),r:.3});
+  }
+}
+function plotRows(p){
+  if(!p.own)return [{label:'Buy this land',tag:`$${p.price}`,go(){if(!pay(p.price))return 'Not enough money';claim(p);quest('plot',1);return 'Yours! Now build something';}}];
+  const list=BUILDS.map(([n,price],b)=>({label:n,tag:p.built[b]?'Built':`$${price}`,go(){if(p.built[b])return;if(!pay(price))return 'Not enough money';build(p,b);return `${n.split(' (')[0]} built`;}}));
+  if(p.built[4])list.push({label:'Collect worker money',tag:`$${Math.floor(p.cash)}`,go(){const n=Math.floor(p.cash);money+=n;p.cash-=n;quest('earn',n);beep(520,.15);return `Collected $${n}`;}});
+  return list;
+}
+
 // quests, wood chips and saving
-const QUESTS=[['Chop 3 trees','chop',3,30],['Saw 6 logs','saw',6,50],['Buy a new axe','axe',1,60],['Earn $300','earn',300,100],['Chop 3 redwoods','chop',3,250,2],['Find a golden tree','chop',1,400,'gold'],['Chop a crystal tree','chop',1,600,3],['Chop a starfall tree','chop',1,2000,4]];
+const QUESTS=[['Chop 3 trees','chop',3,30],['Saw 6 logs','saw',6,50],['Buy a new axe','axe',1,60],['Earn $300','earn',300,100],['Buy a land plot','plot',1,150],['Chop 3 redwoods','chop',3,250,2],['Buy the log truck','truck',1,200],['Find a golden tree','chop',1,400,'gold'],['Chop a crystal tree','chop',1,600,3],['Chop a starfall tree','chop',1,2000,4]];
 let qi=0,done=0,toast=0,saveIn=3,note='';
 const look={hat:0,fur:'#7b4f2c'},flying=[];
-const current=()=>QUESTS[qi]||[`Earn $${1000*(qi-6)}`,'earn',1000*(qi-6),200*(qi-6)];
+const current=()=>QUESTS[qi]||[`Earn $${1000*(qi-QUESTS.length+2)}`,'earn',1000*(qi-QUESTS.length+2),200*(qi-QUESTS.length+2)];
 const hc=document.createElement('canvas');hc.width=640;hc.height=128;
 const ht=new THREE.CanvasTexture(hc);ht.colorSpace=THREE.SRGBColorSpace;
 const board=new THREE.Mesh(new THREE.PlaneGeometry(.36,.072),new THREE.MeshBasicMaterial({map:ht,depthTest:false,fog:false,transparent:true}));
@@ -1050,7 +1290,9 @@ document.getElementById('savebtn')?.addEventListener('click',()=>{
 addEventListener('keydown',e=>{if(e.code==='KeyQ'&&!e.repeat)slide();});
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify({money,sawLv,using,qi,done,look,bag,planks,
-    a:AXES.map(o=>!!o.own),st:STYLE.map(o=>!!o.own),g:GEAR.map(o=>!!o.own)}));saveOk=true;}catch{saveOk=false;}
+    a:AXES.map(o=>!!o.own),st:STYLE.map(o=>!!o.own),g:GEAR.map(o=>!!o.own),
+    truck:{own:truck.own,bed:truck.bed,engine:truck.engine,cargo:truck.cargo,x:truck.x,z:truck.z,yaw:truck.yaw},
+    plots:PLOTS.map(p=>({own:p.own,built:p.built,cash:p.cash}))}));saveOk=true;}catch{saveOk=false;}
   hud();
 }
 try{
@@ -1059,7 +1301,11 @@ try{
     ({money,sawLv,qi,done}=d);bag.push(...d.bag);planks.push(...d.planks);Object.assign(look,d.look);
     [[AXES,d.a],[STYLE,d.st],[GEAR,d.g]].forEach(([list,own])=>list.forEach((o,i)=>o.own=!!own[i]||o.own));
     equip(d.using);if(look.hat)wearHat(look.hat);setFur(look.fur);if(GEAR[0].own)speed=4.8;
-    blade.scale.setScalar(1+sawLv*.25);showPlanks();draw('Welcome back');
+    blade.scale.setScalar(1+sawLv*.25);showPlanks();
+    if(d.truck){Object.assign(truck,d.truck);showCargo();settle();garage(truck.own?'YOUR TRUCK':'LOG TRUCK');}
+    d.plots?.forEach((o,i)=>{const p=PLOTS[i];if(!o.own)return;claim(p);p.cash=o.cash;o.built.forEach((yes,b)=>yes&&build(p,b));
+      if(o.built[0]){const a=p.spot(-3.8,1);rig.position.set(a.x,0,a.z);}});
+    draw('Welcome back');
   }
 }catch{}
 addEventListener('pagehide',save);
@@ -1073,10 +1319,10 @@ hud();
 document.getElementById('boot')?.style?.setProperty?.('display','none');
 ren.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),.05);
-  if(!ren.xr.isPresenting)move((keys.KeyD|0)-(keys.KeyA|0),(keys.KeyS|0)-(keys.KeyW|0),dt);
+  if(!ren.xr.isPresenting&&!driving)move((keys.KeyD|0)-(keys.KeyA|0),(keys.KeyS|0)-(keys.KeyW|0),dt);
   for(const s of hands){
     const a=s.src?.gamepad?.axes;
-    if(opts.move==='stick'&&a&&s.src.handedness==='left'&&Math.hypot(a[2],a[3])>.2)move(a[2],a[3],dt);
+    if(!driving&&opts.move==='stick'&&a&&s.src.handedness==='left'&&Math.hypot(a[2],a[3])>.2)move(a[2],a[3],dt);
     if(a&&s.src.handedness==='right'){
       if(opts.turn==='smooth'&&Math.abs(a[2])>.2)spin(-a[2]*2*dt);
       if(opts.turn==='snap'&&Math.abs(a[2])>.7&&!turned){
@@ -1110,7 +1356,7 @@ ren.setAnimationLoop(()=>{
     axe.rotation.set(.9-k*1.5,k*.3,k*.4);
   }
   guy.position.y=Math.sin(clock.elapsedTime*2)*.015;
-  updateFalls(dt);swingArms(dt);collide();gravity(dt);ravines();refresh(dt);breeze(clock.elapsedTime,dt);
+  updateFalls(dt);if(driving)drive(dt);else{swingArms(dt);collide();gravity(dt);ravines();}hauling(dt);refresh(dt);breeze(clock.elapsedTime,dt);
   sky.position.copy(rig.position);clouds.rotation.y+=dt*.004;
   pollen.position.set(rig.position.x,rig.position.y+Math.sin(clock.elapsedTime*.6)*.25,rig.position.z);
   for(const c of[...flying]){c.v.y-=9*dt;c.m.position.addScaledVector(c.v,dt);
@@ -1124,9 +1370,10 @@ ren.setAnimationLoop(()=>{
   cam.getWorldDirection(fwd);monkey.rotation.y=Math.atan2(-fwd.x,-fwd.z);
   // hands press the button by touching it
   for(const h of hands){
-    const touch=ren.xr.isPresenting&&h.grip.getWorldPosition(new THREE.Vector3()).distanceTo(button.position)<.18;
-    if(touch&&!h.touch)sawLogs();
-    h.touch=touch;
+    const p=h.grip.getWorldPosition(new THREE.Vector3());
+    const w=ren.xr.isPresenting&&saws.find(w=>w.button.getWorldPosition(new THREE.Vector3()).distanceTo(p)<.18);
+    if(w&&!h.touch)sawLogs(w.at);
+    h.touch=!!w;
   }
   // walk over logs to bag them, walk up to the sawmill to sell
   const me=cam.getWorldPosition(new THREE.Vector3());
